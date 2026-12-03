@@ -334,6 +334,10 @@ while true; do
                 sleep 2
                 publish_tv_status
                 ;;
+            KEY:82|MENU|MENU:*)
+                # Android 14 Google TV apps ignore legacy KEYCODE_MENU (82); KEYCODE_SETTINGS (176) opens TV Settings/Menu
+                input keyevent 176 < /dev/null
+                ;;
             KEY:*)
                 KEY_CODE="${LINE#KEY:}"
                 input keyevent "$KEY_CODE" < /dev/null
