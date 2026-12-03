@@ -70,13 +70,28 @@ adj_tv_volume() {
     fi
 }
 
+# Helper: Dynamically resolve a YouTube @channel/live URL to its active watch?v= video ID
+# Uses Cloudflare DoH (1.1.1.1) so static curl works on Android without /etc/resolv.conf
+resolve_yt_live_url() {
+    CH_LIVE_URL="$1"
+    YT_IP=$($CURL -s -k -m 4 -H "Accept: application/dns-json" "https://1.1.1.1/dns-query?name=www.youtube.com&type=A" 2>/dev/null | grep -o '"data":"[0-9.]*"' | head -n 1 | cut -d'"' -f4)
+    if [ -n "$YT_IP" ]; then
+        $CURL -s -L -k -m 6 --resolve "www.youtube.com:443:$YT_IP" -A "Mozilla/5.0" "$CH_LIVE_URL" 2>/dev/null \
+            | tr '>' '\n' | grep 'rel="canonical"' | grep -o 'https://www.youtube.com/watch?v=[A-Za-z0-9_-]*' | head -n 1
+    fi
+}
+
 # Helper: Publish Live TV Status (Feature 2)
 publish_tv_status() {
     WAKE=$(dumpsys power 2>/dev/null | grep "mWakefulness=" | head -n 1 | cut -d= -f2 | tr -d ' \r\n')
     [ -z "$WAKE" ] && WAKE="Unknown"
 
     FOCUS_RAW=$(dumpsys window 2>/dev/null | grep "mCurrentFocus" | head -n 1)
-    PKG=$(echo "$FOCUS_RAW" | sed 's/.*u0 \([^/]*\).*/\1/' | tr -d ' \r\n')
+    if echo "$FOCUS_RAW" | grep -q "u0 "; then
+        PKG=$(echo "$FOCUS_RAW" | sed 's/.*u0 \([^/]*\).*/\1/' | tr -d ' \r\n')
+    else
+        PKG=""
+    fi
     [ -z "$PKG" ] && PKG="Unknown"
 
     APP_NAME="Unknown"
@@ -186,10 +201,19 @@ monitor_wake() {
             # Channel Routine Selection:
             if [ "$JINVANI_ENABLED" = "1" ] && [ "$HM" -ge "$JINVANI_START" ] && [ "$HM" -lt "$JINVANI_END" ]; then
                 echo "[Orbit Routine] Launching Morning Jinvani Channel Live ($JINVANI_START-$JINVANI_END)..."
+                JINVANI_LIVE_URL=$(resolve_yt_live_url "https://www.youtube.com/@jinvanichannelofficial/live")
                 am force-stop com.google.android.youtube.tv < /dev/null 2>&1
                 sleep 1
-                am start -a android.intent.action.VIEW -d "https://www.youtube.com/watch?v=9RHUshUYFmU" com.google.android.youtube.tv/com.google.android.apps.youtube.tv.activity.ShellActivity < /dev/null || \
-                am start -a android.intent.action.VIEW -d "https://www.youtube.com/watch?v=9RHUshUYFmU" -p com.google.android.youtube.tv < /dev/null
+                if [ -n "$JINVANI_LIVE_URL" ]; then
+                    echo "[Orbit Routine] Resolved Jinvani live stream: $JINVANI_LIVE_URL"
+                    am start -a android.intent.action.VIEW -d "$JINVANI_LIVE_URL" com.google.android.youtube.tv/com.google.android.apps.youtube.tv.activity.ShellActivity < /dev/null || \
+                    am start -a android.intent.action.VIEW -d "$JINVANI_LIVE_URL" -p com.google.android.youtube.tv < /dev/null
+                else
+                    am start -a android.intent.action.VIEW -d "https://www.youtube.com/results?search_query=jinvanichannelofficial+live" com.google.android.youtube.tv/com.google.android.apps.youtube.tv.activity.ShellActivity < /dev/null || \
+                    am start -a android.intent.action.VIEW -d "https://www.youtube.com/results?search_query=jinvanichannelofficial+live" -p com.google.android.youtube.tv < /dev/null
+                    sleep 3.0
+                    input keyevent 23 < /dev/null
+                fi
             elif [ "$PARAS_ENABLED" = "1" ]; then
                 echo "[Orbit Routine] Launching Default Paras TV Live (Direct stream)..."
                 am force-stop com.google.android.youtube.tv < /dev/null 2>&1
@@ -372,9 +396,19 @@ while true; do
                         esac
                         ;;
                     *jinvanichannelofficial*|*jinvani*|*9RHUshUYFmU*)
-                        echo "[Orbit Cloud] Opening Official Jinvani Live Stream (9RHUshUYFmU)..."
-                        am start -a android.intent.action.VIEW -d "https://www.youtube.com/watch?v=9RHUshUYFmU" com.google.android.youtube.tv/com.google.android.apps.youtube.tv.activity.ShellActivity < /dev/null || \
-                        am start -a android.intent.action.VIEW -d "https://www.youtube.com/watch?v=9RHUshUYFmU" -p com.google.android.youtube.tv < /dev/null
+                        echo "[Orbit Cloud] Dynamically resolving active Jinvani Live Stream..."
+                        JINVANI_LIVE_URL=$(resolve_yt_live_url "https://www.youtube.com/@jinvanichannelofficial/live")
+                        if [ -n "$JINVANI_LIVE_URL" ]; then
+                            echo "[Orbit Cloud] Playing live Jinvani stream: $JINVANI_LIVE_URL"
+                            am start -a android.intent.action.VIEW -d "$JINVANI_LIVE_URL" com.google.android.youtube.tv/com.google.android.apps.youtube.tv.activity.ShellActivity < /dev/null || \
+                            am start -a android.intent.action.VIEW -d "$JINVANI_LIVE_URL" -p com.google.android.youtube.tv < /dev/null
+                        else
+                            echo "[Orbit Cloud] Canonical live not found, falling back to search top live result..."
+                            am start -a android.intent.action.VIEW -d "https://www.youtube.com/results?search_query=jinvanichannelofficial+live" com.google.android.youtube.tv/com.google.android.apps.youtube.tv.activity.ShellActivity < /dev/null || \
+                            am start -a android.intent.action.VIEW -d "https://www.youtube.com/results?search_query=jinvanichannelofficial+live" -p com.google.android.youtube.tv < /dev/null
+                            sleep 3.0
+                            input keyevent 23 < /dev/null
+                        fi
                         ;;
                     *)
                         am start -a android.intent.action.VIEW -d "$URL" com.google.android.youtube.tv/com.google.android.apps.youtube.tv.activity.ShellActivity < /dev/null || \
