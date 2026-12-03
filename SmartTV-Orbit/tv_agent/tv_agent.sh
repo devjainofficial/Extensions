@@ -43,6 +43,33 @@ LAST_NIGHT_ALERT_DATE=""
 echo "[Orbit Agent] Daemon started on $(date)"
 echo "[Orbit Agent] Initialized: PARAS_ALL_DAY=$PARAS_ALL_DAY, Paras: $PARAS_START-$PARAS_END, Jinvani: $JINVANI_START-$JINVANI_END, NightGuard=$NIGHT_GUARD"
 
+# Helper: Set STREAM_MUSIC volume reliably on Android 12 & Android 14+ (bypasses Android 14 cmd media_session SecurityException)
+set_tv_volume() {
+    V_LVL="$1"
+    V_SHOW="${2:-0}"
+    [ "$V_LVL" -lt 0 ] 2>/dev/null && V_LVL=0
+    [ "$V_LVL" -gt 100 ] 2>/dev/null && V_LVL=100
+    if service call audio 12 i32 3 i32 "$V_LVL" i32 "$V_SHOW" s16 com.android.shell < /dev/null 2>&1 | grep -qi "Exception"; then
+        if [ "$V_SHOW" = "1" ]; then
+            cmd media_session volume --show --stream 3 --set "$V_LVL" < /dev/null 2>&1
+        else
+            cmd media_session volume --stream 3 --set "$V_LVL" < /dev/null 2>&1
+        fi
+    fi
+}
+
+# Helper: Adjust STREAM_MUSIC volume step (+1 raise / -1 lower)
+adj_tv_volume() {
+    V_DIR="$1"
+    if service call audio 10 i32 3 i32 "$V_DIR" i32 1 s16 com.android.shell < /dev/null 2>&1 | grep -qi "Exception"; then
+        if [ "$V_DIR" = "1" ]; then
+            cmd media_session volume --show --stream 3 --adj raise < /dev/null 2>&1
+        else
+            cmd media_session volume --show --stream 3 --adj lower < /dev/null 2>&1
+        fi
+    fi
+}
+
 # Helper: Publish Live TV Status (Feature 2)
 publish_tv_status() {
     WAKE=$(dumpsys power 2>/dev/null | grep "mWakefulness=" | head -n 1 | cut -d= -f2 | tr -d ' \r\n')
@@ -132,13 +159,13 @@ monitor_wake() {
             
             # Default startup sound to 30 on TV power on
             echo "[Orbit Routine] Setting default TV sound to 30 on wake..."
-            cmd media_session volume --stream 3 --set 30 < /dev/null 2>&1
+            set_tv_volume 30 0
             
             # Feature 3: Night Volume Guard check on wake (9:30 PM = 2130, 6:00 AM = 600)
             if [ "$NIGHT_GUARD" = "1" ]; then
                 if [ "$HM" -ge 2130 ] || [ "$HM" -lt 600 ]; then
                     echo "[Orbit Routine] Night Volume Guard active ($HOUR:$MIN) - Setting gentle volume 18%..."
-                    cmd media_session volume --stream 3 --set 18 < /dev/null 2>&1
+                    set_tv_volume 18 0
                 fi
             fi
 
@@ -171,9 +198,13 @@ monitor_wake() {
                 am start -a android.intent.action.VIEW -d "https://www.youtube.com/@parasnetwork/live" -p com.google.android.youtube.tv < /dev/null
             fi
 
-            # Reinforce volume 30 right after opening initial channel on wake
+            # Reinforce startup volume right after opening initial channel on wake
             sleep 3
-            cmd media_session volume --stream 3 --set 30 < /dev/null 2>&1
+            if [ "$NIGHT_GUARD" = "1" ] && { [ "$HM" -ge 2130 ] || [ "$HM" -lt 600 ]; }; then
+                set_tv_volume 18 0
+            else
+                set_tv_volume 30 0
+            fi
 
             # Publish fresh status after waking
             sleep 4
@@ -247,21 +278,21 @@ while true; do
         
         case "$LINE" in
             KEY:24|VOL_UP|VOL_UP:*)
-                cmd media_session volume --show --stream 3 --adj raise < /dev/null 2>&1
+                adj_tv_volume 1
                 (sleep 0.4 && publish_tv_status) &
                 ;;
             KEY:25|VOL_DOWN|VOL_DOWN:*)
-                cmd media_session volume --show --stream 3 --adj lower < /dev/null 2>&1
+                adj_tv_volume -1
                 (sleep 0.4 && publish_tv_status) &
                 ;;
             KEY:164|MUTE|MUTE:*)
                 CUR_VOL=$(dumpsys audio 2>/dev/null | grep -A 6 'STREAM_MUSIC:' | grep 'streamVolume:' | head -n 1 | cut -d: -f2 | tr -d ' \r\n')
                 if [ "$CUR_VOL" != "0" ] && [ -n "$CUR_VOL" ]; then
                     PREV_MUTE_VOL="$CUR_VOL"
-                    cmd media_session volume --show --stream 3 --set 0 < /dev/null 2>&1
+                    set_tv_volume 0 1
                 else
                     RESTORE_VOL="${PREV_MUTE_VOL:-30}"
-                    cmd media_session volume --show --stream 3 --set "$RESTORE_VOL" < /dev/null 2>&1
+                    set_tv_volume "$RESTORE_VOL" 1
                 fi
                 (sleep 0.4 && publish_tv_status) &
                 ;;
@@ -285,7 +316,7 @@ while true; do
                 ;;
             VOL:*)
                 VOL_LEVEL="${LINE#VOL:}"
-                cmd media_session volume --show --stream 3 --set "$VOL_LEVEL" < /dev/null 2>&1
+                set_tv_volume "$VOL_LEVEL" 1
                 (sleep 0.4 && publish_tv_status) &
                 ;;
             TYPE:*)
@@ -461,7 +492,7 @@ while true; do
                     MIN=$(date +%M)
                     HM=$((HOUR * 100 + MIN))
                     if [ "$HM" -ge 2130 ] || [ "$HM" -lt 600 ]; then
-                        cmd media_session volume --stream 3 --set 18 < /dev/null 2>&1
+                        set_tv_volume 18 0
                     fi
                 fi
                 ;;

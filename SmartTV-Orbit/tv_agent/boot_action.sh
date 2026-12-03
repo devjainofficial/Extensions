@@ -19,7 +19,7 @@ adb connect 127.0.0.1:5555 >> "$LOG" 2>&1
 # Verify ADB connection (retry up to 5 times)
 ADB_OK=0
 for attempt in 1 2 3 4 5; do
-    if adb -s 127.0.0.1:5555 get-state 2>&1 | grep -q "device"; then
+    if [ "$(adb -s 127.0.0.1:5555 get-state 2>/dev/null | tr -d '\r\n ')" = "device" ]; then
         ADB_OK=1
         echo "[Orbit Boot] Local ADB connected successfully (attempt $attempt)" >> "$LOG"
         break
@@ -44,7 +44,7 @@ fi
 # 4. Set startup volume to 30
 echo "[Orbit Boot] Setting default startup volume to 30..." >> "$LOG"
 if [ "$ADB_OK" = "1" ]; then
-    adb_cmd "cmd media_session volume --stream 3 --set 30 < /dev/null 2>&1" >> "$LOG" 2>&1
+    adb_cmd "service call audio 12 i32 3 i32 30 i32 0 s16 com.android.shell < /dev/null >/dev/null 2>&1 || cmd media_session volume --stream 3 --set 30 < /dev/null 2>&1" >> "$LOG" 2>&1
 fi
 
 # 5. Wait for internet connection (check for up to 15 seconds)
@@ -68,12 +68,12 @@ done
 if [ "$CONNECTED" = "1" ]; then
     echo "[Orbit Boot] Internet ready - launching Paras TV Live stream..." >> "$LOG"
     if [ "$ADB_OK" = "1" ]; then
-        adb_cmd "cmd media_session volume --stream 3 --set 30 < /dev/null 2>&1"
+        adb_cmd "service call audio 12 i32 3 i32 30 i32 0 s16 com.android.shell < /dev/null >/dev/null 2>&1 || cmd media_session volume --stream 3 --set 30 < /dev/null 2>&1"
         adb_cmd "am force-stop com.google.android.youtube.tv < /dev/null 2>&1"
         sleep 1
-        adb_cmd "am start -a android.intent.action.VIEW -d 'https://www.youtube.com/@parasnetwork/live' -p com.google.android.youtube.tv < /dev/null" >> "$LOG" 2>&1
+        adb_cmd "am start -a android.intent.action.VIEW -d 'https://www.youtube.com/@parasnetwork/live' com.google.android.youtube.tv/com.google.android.apps.youtube.tv.activity.ShellActivity < /dev/null || am start -a android.intent.action.VIEW -d 'https://www.youtube.com/@parasnetwork/live' -p com.google.android.youtube.tv < /dev/null" >> "$LOG" 2>&1
         sleep 3
-        adb_cmd "cmd media_session volume --stream 3 --set 30 < /dev/null 2>&1"
+        adb_cmd "service call audio 12 i32 3 i32 30 i32 0 s16 com.android.shell < /dev/null >/dev/null 2>&1 || cmd media_session volume --stream 3 --set 30 < /dev/null 2>&1"
     else
         am start -a android.intent.action.VIEW -d "https://www.youtube.com/@parasnetwork/live" -p com.google.android.youtube.tv < /dev/null >> "$LOG" 2>&1
     fi
@@ -91,7 +91,7 @@ fi
 (
     while true; do
         sleep 30
-        if ! adb -s 127.0.0.1:5555 get-state 2>&1 | grep -q "device"; then
+        if [ "$(adb -s 127.0.0.1:5555 get-state 2>/dev/null | tr -d '\r\n ')" != "device" ]; then
             adb connect 127.0.0.1:5555 >/dev/null 2>&1
         fi
         RUNNING=$(adb -s 127.0.0.1:5555 shell "ps -ef | grep -v grep | grep 'tv_agent.sh'" 2>/dev/null)
